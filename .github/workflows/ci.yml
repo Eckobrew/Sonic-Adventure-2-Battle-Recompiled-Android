@@ -47,12 +47,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
       - name: Install NDK ${{ env.ANDROID_NDK_VERSION }} and build tools
         run: |
-          yes | sdkmanager "ndk;${ANDROID_NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          SDKM="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;${ANDROID_NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0" > /dev/null
           sudo apt-get update && sudo apt-get install -y ninja-build
 
       - name: Build libmain.so (arm64-v8a)
