@@ -3,6 +3,7 @@
 #include "runtime/runtime.h"
 #include "runtime/sched.h"
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -140,3 +141,37 @@ void installWatch(u32 guest, u32 len) {
 }
 
 }  // namespace rt
+#else
+#include <csignal>
+#include <unistd.h>
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
+
+namespace rt {
+
+static void onPosixCrash(int sig, siginfo_t* info, void*) {
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_ERROR, "SA2B", "CRASH: signal %d code %d addr %p", sig, info ? info->si_code : 0,
+                        info ? info->si_addr : nullptr);
+#endif
+    log("\nCRASH: signal %d code %d addr %p\n", sig, info ? info->si_code : 0, info ? info->si_addr : nullptr);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void installCrashHandler() {
+    struct sigaction sa{};
+    sa.sa_sigaction = onPosixCrash;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr);
+}
+
+void installWatch(u32 guest, u32) { log("[watch] watchpoint %08X not supported on this platform\n", guest); }
+
+}  // namespace rt
+#endif

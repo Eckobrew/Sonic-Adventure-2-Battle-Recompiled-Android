@@ -11,6 +11,9 @@
 #include <atomic>
 #include <mutex>
 #include <vector>
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
 
 namespace rt {
 
@@ -26,6 +29,18 @@ void vlog(const char* fmt, va_list ap) {
     std::lock_guard g(s_logLock);
     va_list copy;
     va_copy(copy, ap);
+#if defined(__ANDROID__)
+    {
+        va_list ac;
+        va_copy(ac, ap);
+        char abuf[2048];
+        std::vsnprintf(abuf, sizeof abuf, fmt, ac);
+        va_end(ac);
+        size_t len = std::strlen(abuf);
+        while (len > 0 && (abuf[len - 1] == '\n' || abuf[len - 1] == '\r')) abuf[--len] = '\0';
+        if (len > 0) __android_log_write(ANDROID_LOG_INFO, "SA2B", abuf);
+    }
+#endif
     std::vfprintf(stdout, fmt, ap);
     std::fflush(stdout);
     if (s_logFile) {

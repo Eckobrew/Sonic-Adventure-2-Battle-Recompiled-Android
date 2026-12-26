@@ -9,9 +9,11 @@
 #include <mutex>
 #include <thread>
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
 
 namespace rt::coop {
 
@@ -97,8 +99,13 @@ void init(int argc, char** argv) {
     if (code.empty()) return;
     s_active = true;
     // co-op's own memory card (read by the EXI layer when the card is first used)
+#if defined(_WIN32)
     _putenv("SA2_CARD=saves/coop/MemoryCardA.raw");
     _putenv("SA2_CARD_FORMATTED=1");  // (a new one starts formatted: no format prompt in co-op)
+#else
+    setenv("SA2_CARD", "saves/coop/MemoryCardA.raw", 1);
+    setenv("SA2_CARD_FORMATTED", "1", 1);
+#endif
     if (!host) s_settings.lastCode = code, saveSettings();
     s_link.start(host, code, s_settings.name, relay());
     log("[coop] %s %s through %s; saves: saves/coop\n", host ? "hosting" : "joining", code.c_str(), s_settings.relay.c_str());
@@ -130,6 +137,7 @@ void hostOrJoin(bool host, const std::string& code) {
         s_link.start(host, code, s_settings.name, relay());
         return;
     }
+#if defined(_WIN32)
     // Start again as a co-op session: the same program and options, plus the co-op ones.
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -152,6 +160,11 @@ void hostOrJoin(bool host, const std::string& code) {
     log("[coop] starting again as a co-op session (%s %s, process %lu)\n", host ? "hosting" : "joining", code.c_str(), pi.dwProcessId);
     // (the launcher, waiting on this process, takes the exit code as "carry on with the new one")
     std::_Exit(kRestartedInCoop);
+#else
+    s_active = true;
+    s_link.start(host, code, s_settings.name, relay());
+    log("[coop] starting co-op in-process (%s %s)\n", host ? "hosting" : "joining", code.c_str());
+#endif
 }
 
 }  // namespace rt::coop

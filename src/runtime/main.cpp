@@ -7,6 +7,15 @@
 #include "runtime/runtime.h"
 #include "runtime/sched.h"
 
+#if defined(__ANDROID__)
+#include "runtime/android_bridge.h"
+#include "runtime/android_ui.h"
+#include <SDL3/SDL_main.h>
+#include <filesystem>
+#include <unistd.h>
+#include <vector>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -78,6 +87,10 @@ void hostTimingInit();               // src/runtime/hosttime.cpp
 void logToFile(const char* path);    // src/runtime/cpu.cpp
 bool loadGameModule(bool quiet);     // src/runtime/game.cpp
 void gameModuleMemory();             // src/runtime/game.cpp
+#if defined(__ANDROID__)
+bool androidPrepareAurora(int argc, char** argv, const std::string& dataDir);
+void androidApplyConfig(bool widescreen, bool fixed60, int volume, int touchMode);
+#endif
 }
 
 int main(int argc, char** argv) {
@@ -100,9 +113,46 @@ int main(int argc, char** argv) {
         else if (a == "--mute") mute = true;
         else if (a == "--volume" && i + 1 < argc) volume = float(std::atof(argv[++i])) / 100.f;
         else if (a == "--mods") mods = true;
-        else if (a == "--fast-disc") _putenv("SA2_FAST_DISC=1");  // read by the drive model (hle_dvd.cpp)
+        else if (a == "--fast-disc") {
+#if defined(_WIN32)
+            _putenv("SA2_FAST_DISC=1");  // read by the drive model (hle_dvd.cpp)
+#else
+            setenv("SA2_FAST_DISC", "1", 1);
+#endif
+        }
         else if (a == "--frames" && i + 1 < argc) maxFrames = std::strtoull(argv[++i], nullptr, 10);
     }
+#if defined(__ANDROID__)
+    std::string dataDir = androidGetExternalFilesPath();
+    if (!dataDir.empty()) chdir(dataDir.c_str());
+    if (!headless) logToFile("sa2b.log");
+    installCrashHandler();
+    log("[android] dataDir=%s\n", dataDir.c_str());
+    if (!androidPrepareAurora(argc, argv, dataDir)) return 0;
+
+    android_ui::Config uiCfg;
+    std::vector<std::string> coopArgs;
+    if (!android_ui::runLauncher(dataDir, isoPath, uiCfg, coopArgs)) {
+        log("[android] launcher exited\n");
+        return 0;
+    }
+    android_ui::drawLoadingFrame("Loading Sonic Adventure 2: Battle...");
+    volume = float(uiCfg.volume) / 100.f;
+    if (uiCfg.fastDisc) setenv("SA2_FAST_DISC", "1", 1);
+    else unsetenv("SA2_FAST_DISC");
+    androidApplyConfig(uiCfg.widescreen, uiCfg.fixed60, uiCfg.volume, uiCfg.touchMode);
+    log("[android] launching disc %s (wide=%d fixed60=%d vol=%d fastDisc=%d touch=%d)\n",
+        isoPath.c_str(), int(uiCfg.widescreen), int(uiCfg.fixed60), uiCfg.volume, int(uiCfg.fastDisc), uiCfg.touchMode);
+
+    std::vector<char*> coopArgv;
+    coopArgv.push_back(argv[0]);
+    for (std::string& s : coopArgs) coopArgv.push_back(s.data());
+    if (!loadGameModule(headless)) {
+        android_ui::drawLoadingFrame("Failed to load libsa2b_game.so");
+        return 1;
+    }
+    coop::init(int(coopArgv.size()), coopArgv.data());
+#else
     // The game's code: sa2b_game.dll, which the launcher builds from the player's disc.
     if (!loadGameModule(headless)) return 1;
     // Played sessions keep their log (sa2b.log, replaced at each start); test runs (headless) capture
@@ -113,6 +163,7 @@ int main(int argc, char** argv) {
     coop::init(argc, argv);
     if (!headless) discord::start();
     installCrashHandler();
+#endif
     audioInit(!headless && !mute, volume);  // headless runs are always silent
     if (!memInit()) return std::fprintf(stderr, "out of memory\n"), 1;
     gameModuleMemory();
@@ -159,6 +210,9 @@ int main(int argc, char** argv) {
     }
     static u32 s_entry;
     s_entry = entry;
+#if defined(__ANDROID__)
+    androidSetTouchOverlayState(true, uiCfg.touchMode);
+#endif
     // The game runs on its own host thread; this one owns the window.
     return runFrontend(argc, argv, headless, maxFrames, [] {
         static Ctx boot;

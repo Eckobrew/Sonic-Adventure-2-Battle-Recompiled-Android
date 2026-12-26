@@ -8,6 +8,10 @@
 #include "runtime/gx.h"
 #include "runtime/runtime.h"
 #include "runtime/sched.h"
+#if defined(__ANDROID__)
+#include "runtime/android_bridge.h"
+#include "runtime/android_ui.h"
+#endif
 
 #include <aurora/aurora.h>
 #include <aurora/event.h>
@@ -145,6 +149,18 @@ void pollPads() {
     PADStatus st[4]{};
     PADRead(st);
     st[0].err = 0;  // port 1 is always connected: the keyboard stands in when there is no gamepad
+#if defined(__ANDROID__)
+    {
+        const AndroidTouchPad tp = androidReadTouchPad();
+        st[0].button |= tp.buttons;
+        if (std::abs(int(st[0].stickX)) < 12 && tp.stickX != 0) st[0].stickX = tp.stickX;
+        if (std::abs(int(st[0].stickY)) < 12 && tp.stickY != 0) st[0].stickY = tp.stickY;
+        if (std::abs(int(st[0].substickX)) < 12 && tp.substickX != 0) st[0].substickX = tp.substickX;
+        if (std::abs(int(st[0].substickY)) < 12 && tp.substickY != 0) st[0].substickY = tp.substickY;
+        if (st[0].triggerLeft < tp.triggerL) st[0].triggerLeft = tp.triggerL;
+        if (st[0].triggerRight < tp.triggerR) st[0].triggerRight = tp.triggerR;
+    }
+#endif
     const u16 scripted = scriptedButtons();
     st[0].button |= scripted & ~(kStickLeft | kStickRight);
     if (scripted & kStickLeft) st[0].stickX = -100;
@@ -367,15 +383,91 @@ void padSnapshot(u8 out[4][12]) {
     std::memcpy(out, s_padGuest, sizeof s_padGuest);
 }
 
+#if defined(__ANDROID__)
+namespace {
+std::string s_androidDataDir;
+bool s_androidWidescreen = true;
+bool s_androidFixed60 = false;
+int s_androidVolume = 100;
+int s_androidTouchMode = 0;
+bool s_auroraInitialized = false;
+}
+
+void androidApplyConfig(bool widescreen, bool fixed60, int volume, int touchMode) {
+    s_androidWidescreen = widescreen;
+    s_androidFixed60 = fixed60;
+    s_androidVolume = volume;
+    s_androidTouchMode = touchMode;
+    if (s_auroraInitialized) {
+        AuroraSetViewportPolicy(widescreen ? AURORA_VIEWPORT_STRETCH : AURORA_VIEWPORT_FIT);
+        AuroraSetWidescreen(widescreen);
+    }
+}
+
+bool androidPrepareAurora(int argc, char** argv, const std::string& dataDir) {
+    s_androidDataDir = dataDir;
+    static char* const s_prefPath = SDL_GetPrefPath(nullptr, "SA2B Recompiled");
+    static std::string s_fallbackPath;
+    const char* prefPath = s_prefPath;
+    if (!prefPath || !*prefPath) {
+        s_fallbackPath = dataDir;
+        prefPath = s_fallbackPath.c_str();
+    }
+    const AuroraConfig cfg{
+        .appName = "Sonic Adventure 2 Battle: Recompiled",
+        .userPath = prefPath,
+        .cachePath = prefPath,
+        .vsync = true,
+        .startFullscreen = true,
+        .windowWidth = 1280,
+        .windowHeight = 720,
+        .logCallback = &auroraLog,
+    };
+    const AuroraInfo info = aurora_initialize(argc, argv, &cfg);
+    s_auroraInitialized = true;
+    AuroraSetViewportPolicy(AURORA_VIEWPORT_STRETCH);
+    AuroraSetWidescreen(true);
+    log("[frontend] Aurora up: backend %d, window %ux%u, framebuffer %ux%u\n", int(info.backend), info.windowSize.width,
+        info.windowSize.height, info.windowSize.fb_width, info.windowSize.fb_height);
+    static u8 s_auroraFifo[0x10000];
+    bool initDone = false;
+    for (int tries = 0; tries < 600 && !initDone; ++tries) {
+        for (const AuroraEvent* ev = aurora_update(); ev && ev->type != AURORA_NONE; ++ev)
+            if (ev->type == AURORA_EXIT) return false;
+        if (aurora_begin_frame()) {
+            GXInit(s_auroraFifo, sizeof s_auroraFifo);
+            VIInit();
+            VIConfigure(&GXNtsc480IntDf);
+            aurora_end_frame();
+            initDone = true;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
+    }
+    if (!initDone) log("[frontend] warning: timed out waiting for initial Android surface\n");
+    return true;
+}
+#endif
+
 int runFrontend(int argc, char** argv, bool headless, u64 maxFrames, void (*startGuest)()) {
-    if (headless) _putenv("AURORA_HEADLESS=1");
+    if (headless) {
+#if defined(_WIN32)
+        _putenv("AURORA_HEADLESS=1");
+#else
+        setenv("AURORA_HEADLESS", "1", 1);
+#endif
+    }
     // Widescreen (default): the window's aspect, with the 3D views widened and the HUD kept at its
     // shape near the screen edges; --no-widescreen keeps the original 4:3 picture, pillarboxed.
     // Presentation without vsync by default (Aurora then picks Mailbox: no tearing, no waiting): with
     // vsync a present waits for the display's refresh, a frame that runs long backs the queue up,
     // and the game, held once the renderer is 4 frames behind, falls under 60 - the intro's effects
     // (frame-counted) then drift from its animation (music-timed). --vsync restores waiting.
+#if defined(__ANDROID__)
+    bool widescreen = s_androidWidescreen, fullscreen = true, vsync = true;
+#else
     bool widescreen = true, fullscreen = false, vsync = false;
+#endif
     u32 winW = 0, winH = 0;  // --window WxH
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--no-widescreen")) widescreen = false;
@@ -384,22 +476,32 @@ int runFrontend(int argc, char** argv, bool headless, u64 maxFrames, void (*star
         else if (!std::strcmp(argv[i], "--window") && i + 1 < argc) std::sscanf(argv[++i], "%ux%u", &winW, &winH);
     }
     if (!winW || !winH) winW = 1280, winH = widescreen ? 720 : 960;
+#if defined(__ANDROID__)
+    if (!s_auroraInitialized) {
+        androidPrepareAurora(argc, argv, androidGetExternalFilesPath());
+    }
+    AuroraSetViewportPolicy(widescreen ? AURORA_VIEWPORT_STRETCH : AURORA_VIEWPORT_FIT);
+    AuroraSetWidescreen(widescreen);
+#else
     // The window's title is the project's name; Aurora's folders (shader cache, settings) get a name
     // a path can hold - Aurora derives them from the title otherwise, and its colon made no path
     // at all (a null cache path: a crash at start).
     static char* const s_prefPath = SDL_GetPrefPath(nullptr, "SA2B Recompiled");
+    const char* prefPath = s_prefPath;
     const AuroraConfig cfg{
         .appName = "Sonic Adventure 2 Battle: Recompiled",
-        .userPath = s_prefPath,
-        .cachePath = s_prefPath,
+        .userPath = prefPath,
+        .cachePath = prefPath,
         .vsync = vsync,
         .startFullscreen = fullscreen,
         .windowWidth = winW,
         .windowHeight = winH,
         .logCallback = &auroraLog,
     };
+#if defined(_WIN32)
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");  // the window's icon: the program's (res/sa2b.rc)
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");
+#endif
     const AuroraInfo info = aurora_initialize(argc, argv, &cfg);
     AuroraSetViewportPolicy(widescreen ? AURORA_VIEWPORT_STRETCH : AURORA_VIEWPORT_FIT);
     AuroraSetWidescreen(widescreen);
@@ -414,6 +516,7 @@ int runFrontend(int argc, char** argv, bool headless, u64 maxFrames, void (*star
         VIConfigure(&GXNtsc480IntDf);
         aurora_end_frame();
     }
+#endif
     // Keyboard stand-in for port 1 (a gamepad, when connected, works alongside it):
     // WASD stick, IJKL C-stick, Space A, Shift B, F X, C Y, Tab Z, Q/E L/R, Enter START, arrows D-pad.
     static const PADDefaultKeyBindings s_keys = {
@@ -441,6 +544,9 @@ int runFrontend(int argc, char** argv, bool headless, u64 maxFrames, void (*star
     // them. SA2_INTERP_TEST=<t> (test runs) draws every game frame once, at t between it and the one
     // before, for checking the blending in dumps.
     int interpMode = -1;
+#if defined(__ANDROID__)
+    interpMode = s_androidFixed60 ? 0 : 1;
+#endif
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--interp")) interpMode = 1;
         else if (!std::strcmp(argv[i], "--no-interp")) interpMode = 0;
@@ -614,6 +720,10 @@ int runFrontend(int argc, char** argv, bool headless, u64 maxFrames, void (*star
         if (!aurora_begin_frame()) {
             if (++s_refused <= 3 || s_refused % 600 == 0)
                 log("[frontend] aurora_begin_frame refused (%llu)\n", (unsigned long long)s_refused);
+#if defined(__ANDROID__)
+            audioPause(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+#endif
             continue;
         }
         kb ^= 1;
@@ -711,6 +821,15 @@ int runFrontend(int argc, char** argv, bool headless, u64 maxFrames, void (*star
             }
         }
         if (!headless) coop::overlay();  // the F1 menu and co-op notices, over the picture
+#if defined(__ANDROID__)
+        bool quitFromMenu = false;
+        android_ui::drawInGameMenu(s_androidDataDir, widescreen, s_androidTouchMode, s_androidVolume, quitFromMenu);
+        s_androidWidescreen = widescreen;
+        if (quitFromMenu) {
+            aurora_end_frame();
+            break;
+        }
+#endif
         aurora_end_frame();
         s_tEnd += gxNow() - c2;
         if (newFrame && (presented % 300 == 0 || presented == 30)) {

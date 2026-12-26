@@ -61,7 +61,11 @@ bool s_workerStarted = false;
 bool readRaw(u64 offset, void* dst, u32 len) {
     std::lock_guard g(s_discLock);
     if (!s_disc) return false;
+#if defined(_WIN32)
     _fseeki64(s_disc, s64(offset), SEEK_SET);
+#else
+    fseeko64(s_disc, off64_t(offset), SEEK_SET);
+#endif
     return std::fread(dst, 1, len, s_disc) == len;
 }
 

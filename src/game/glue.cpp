@@ -19,7 +19,13 @@ GameModule s_module;  // filled in when asked for: the counts live in other file
 
 }  // namespace rt
 
-extern "C" __declspec(dllexport) const rt::GameModule* sa2b_game_module() {
+#if defined(_WIN32)
+#  define SA2B_EXPORT __declspec(dllexport)
+#else
+#  define SA2B_EXPORT __attribute__((visibility("default")))
+#endif
+
+extern "C" SA2B_EXPORT const rt::GameModule* sa2b_game_module() {
     using namespace rt;
     GameModule& m = s_module;
     m.abi = kGameAbi;
@@ -44,6 +50,7 @@ extern "C" __declspec(dllexport) const rt::GameModule* sa2b_game_module() {
     return &m;
 }
 
+#if defined(_WIN32)
 // ---- what the compiler calls on its own ----
 using size_t = decltype(sizeof 0);
 extern "C" {
@@ -112,3 +119,4 @@ __chkstk:
     popq %rcx
     retq
 )");
+#endif

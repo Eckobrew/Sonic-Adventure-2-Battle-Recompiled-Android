@@ -4,6 +4,7 @@
 // of threads that are waiting (instruction pointer outside sa2b.exe) are not counted.
 #include "runtime/runtime.h"
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -271,3 +272,11 @@ void profileRegisterThread() {
 }
 
 }  // namespace rt
+#else
+namespace rt {
+void profileSnapshot(int, int) {}
+u64 profileGuestCycles() { return 0; }
+void profileLogThreads(double) {}
+void profileRegisterThread() {}
+}  // namespace rt
+#endif

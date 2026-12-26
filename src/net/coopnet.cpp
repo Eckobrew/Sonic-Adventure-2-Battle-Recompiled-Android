@@ -5,10 +5,24 @@
 #include <cstring>
 #include <random>
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
+using SOCKET = int;
+constexpr SOCKET INVALID_SOCKET = -1;
+inline int closesocket(SOCKET s) { return close(s); }
+#endif
 
 namespace coopnet {
 
@@ -24,8 +38,12 @@ uint64_t nowUs() { return uint64_t(now() * 1e6); }
 struct WinsockInit {
     bool ok = false;
     WinsockInit() {
+#if defined(_WIN32)
         WSADATA d;
         ok = WSAStartup(MAKEWORD(2, 2), &d) == 0;
+#else
+        ok = true;
+#endif
     }
 };
 bool winsock() {
@@ -197,11 +215,16 @@ void Link::run() {
         FD_ZERO(&rs);
         FD_SET(s, &rs);
         timeval tv{0, 20000};
+#if defined(_WIN32)
         if (select(0, &rs, nullptr, nullptr, &tv) <= 0) continue;
+        int fromLen = sizeof(sockaddr_in);
+#else
+        if (select(s + 1, &rs, nullptr, nullptr, &tv) <= 0) continue;
+        socklen_t fromLen = sizeof(sockaddr_in);
+#endif
         uint8_t buf[4096];
         sockaddr_in from{};
-        int fromLen = sizeof from;
-        const int n = recvfrom(s, reinterpret_cast<char*>(buf), sizeof buf, 0, reinterpret_cast<sockaddr*>(&from), &fromLen);
+        const int n = int(recvfrom(s, reinterpret_cast<char*>(buf), sizeof buf, 0, reinterpret_cast<sockaddr*>(&from), &fromLen));
         if (n <= 0) continue;
         if (n == 6 && std::memcmp(buf, "ODYRDY", 6) == 0) {
             registered = true;

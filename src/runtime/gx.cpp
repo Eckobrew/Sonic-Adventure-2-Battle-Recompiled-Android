@@ -18,7 +18,9 @@
 #include "runtime/runtime.h"
 #include "runtime/sched.h"
 
+#if defined(_WIN32)
 #include <intrin.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +40,18 @@
 #include <vector>
 
 namespace rt {
+
+static inline u64 hostCycles() {
+#if defined(_WIN32)
+    return __rdtsc();
+#elif defined(__aarch64__)
+    u64 v;
+    asm volatile("mrs %0, cntvct_el0" : "=r"(v));
+    return v;
+#else
+    return u64(std::chrono::steady_clock::now().time_since_epoch().count());
+#endif
+}
 
 const u8* (*g_texSubstitute)(u32 addr, u32 format, u32 width, u32 height) = nullptr;
 
@@ -1018,9 +1032,9 @@ void gxWrite(u32 v, int size) {
     for (int i = size - 1; i >= 0; i--) s_in.push_back(u8(v >> (8 * i)));
     if (s_in.size() - s_inPos < s_needBytes) return;
     s_needBytes = 0;
-    const u64 c0 = s_gxTiming ? __rdtsc() : 0;
+    const u64 c0 = s_gxTiming ? hostCycles() : 0;
     s_inPos += parse(s_in.data() + s_inPos, s_in.size() - s_inPos, 0);
-    if (s_gxTiming) s_gxCycles += __rdtsc() - c0;
+    if (s_gxTiming) s_gxCycles += hostCycles() - c0;
     if (s_inPos > (1u << 16)) {
         s_in.erase(s_in.begin(), s_in.begin() + ptrdiff_t(s_inPos));
         s_inPos = 0;
@@ -1125,13 +1139,13 @@ void gxEndFrame() {
     }
     // SA2_GX_TIMING: the game thread's time translating GX commands, and the frame handoff.
     static const bool s_timing = std::getenv("SA2_GX_TIMING") != nullptr;
-    static u64 s_tc0 = __rdtsc();
+    static u64 s_tc0 = hostCycles();
     static double s_wall0 = gxNow();
     static u64 s_endCycles = 0;
-    const u64 e0 = __rdtsc();
+    const u64 e0 = hostCycles();
     struct EndTimer {
         u64 e0;
-        ~EndTimer() { s_endCycles += __rdtsc() - e0; }
+        ~EndTimer() { s_endCycles += hostCycles() - e0; }
     } endTimer{e0};
     // The game's own threads' CPU time per frame: how close the game runs to its 16.7 ms.
     static u64 s_busy0 = 0, s_busyMax = 0, s_busySum = 0;
@@ -1143,7 +1157,7 @@ void gxEndFrame() {
     }
     if (s_timing && s_frames % 300 == 0) {
         const double wall = gxNow() - s_wall0;
-        const double hz = double(__rdtsc() - s_tc0) / std::max(wall, 1e-6);
+        const double hz = double(hostCycles() - s_tc0) / std::max(wall, 1e-6);
         log("[gx] last 300 frames: translating %.2f ms/frame, handoff %.2f ms/frame (%.0f fps); game CPU %.2f ms/frame, max %.2f, "
             "%u over 14 ms\n",
             double(s_gxCycles) / hz * 1000 / 300, double(s_endCycles) / hz * 1000 / 300, 300 / std::max(wall, 1e-6),
@@ -1151,7 +1165,7 @@ void gxEndFrame() {
         s_gxCycles = s_endCycles = 0;
         s_busySum = s_busyMax = 0, s_busyOver = 0;
         profileLogThreads(hz);
-        s_tc0 = __rdtsc();
+        s_tc0 = hostCycles();
         s_wall0 = gxNow();
     }
     if (s_out.size() > (2u << 20) || s_displayCopies > 1)

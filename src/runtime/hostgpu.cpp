@@ -2,6 +2,7 @@
 // cache): the largest dedicated video memory of the system's adapters.
 #include "runtime/runtime.h"
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -27,3 +28,8 @@ u64 hostGpuMemory() {
 }
 
 }  // namespace rt
+#else
+namespace rt {
+u64 hostGpuMemory() { return 0; }
+}  // namespace rt
+#endif

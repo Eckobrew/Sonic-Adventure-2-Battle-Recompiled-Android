@@ -14,10 +14,14 @@
 // runtime functions below from sa2b.exe (RT_API) and owns the state its code touches all the time
 // (the guest memory base copy, the interrupt flag, REL bases: plain globals there); the runtime
 // reaches that state through pointers set when it loads the module (src/runtime/game.cpp).
-#if defined(SA2B_GAME_DLL)
-#define RT_API __declspec(dllimport)
+#if defined(_WIN32)
+#  if defined(SA2B_GAME_DLL)
+#    define RT_API __declspec(dllimport)
+#  else
+#    define RT_API __declspec(dllexport)
+#  endif
 #else
-#define RT_API __declspec(dllexport)
+#  define RT_API __attribute__((visibility("default")))
 #endif
 
 namespace rt {

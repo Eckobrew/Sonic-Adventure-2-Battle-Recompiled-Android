@@ -5,9 +5,13 @@
 #include "runtime/modules.h"
 #include "runtime/runtime.h"
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 #include <cstdio>
 #include <string>
@@ -31,10 +35,18 @@ u32 (*g_relBasePtr)[32] = s_relBase;
 bool loadGameModule(bool quiet) {
     std::string error;
     auto fail = [&] {
+        log("[game] %s\n", error.c_str());
         std::fprintf(stderr, "%s\n", error.c_str());
+#if defined(_WIN32)
         if (!quiet) MessageBoxA(nullptr, error.c_str(), "Sonic Adventure 2 Battle: Recompiled", MB_OK | MB_ICONINFORMATION);
+#else
+        (void)quiet;
+#endif
         return false;
     };
+    using Fn = const GameModule* (*)();
+    Fn get = nullptr;
+#if defined(_WIN32)
     wchar_t exe[MAX_PATH];
     const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     std::wstring path(exe, n);
@@ -45,8 +57,16 @@ bool loadGameModule(bool quiet) {
                 "from your disc.";
         return fail();
     }
-    using Fn = const GameModule* (*)();
-    const auto get = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(m, "sa2b_game_module")));
+    get = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(m, "sa2b_game_module")));
+#else
+    void* m = dlopen("libsa2b_game.so", RTLD_NOW);
+    if (!m) {
+        const char* err = dlerror();
+        error = std::string("Failed to load libsa2b_game.so: ") + (err ? err : "unknown error");
+        return fail();
+    }
+    get = reinterpret_cast<Fn>(dlsym(m, "sa2b_game_module"));
+#endif
     const GameModule* g = get ? get() : nullptr;
     if (!g || g->abi != kGameAbi) {
         error = "The game was set up by another version of this program. Start SA2BLauncher.exe to set it up again.";
@@ -58,6 +78,7 @@ bool loadGameModule(bool quiet) {
     g_traceOnPtr = g->traceOn;
     g_relBasePtr = g->relBase;
     g_game = g;
+    log("[game] loaded game module (ABI %u, %zu DOL funcs, %zu REL modules)\n", g->abi, g->dolFuncCount, g->relModuleCount);
     return true;
 }
 

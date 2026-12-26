@@ -83,4 +83,8 @@ std::string modFile(const std::string& discPath);  // a mod's replacement for a 
 // (empty: back to the original).
 void modReplaceFile(const std::string& gamePath, const std::string& hostFile);
 
+// ---- audio (src/runtime/audio.cpp) ----
+void audioSetVolume(float volume);
+void audioPause(bool paused);
+
 }  // namespace rt

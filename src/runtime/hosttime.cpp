@@ -5,13 +5,14 @@
 // and a short spin after it lands on the moment.
 #include "runtime/runtime.h"
 
+#include <chrono>
+
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <immintrin.h>
 #include <timeapi.h>
-
-#include <chrono>
 
 #pragma comment(lib, "winmm.lib")
 
@@ -56,3 +57,38 @@ void sleepUntil(std::chrono::steady_clock::time_point t, bool spin) {
 }
 
 }  // namespace rt
+#else
+#include <pthread.h>
+#include <thread>
+
+namespace rt {
+
+void hostTimingInit() {}
+
+void hostThreadTimeCritical() {
+    sched_param sp{};
+    sp.sched_priority = 1;
+    pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
+}
+
+void sleepUntil(std::chrono::steady_clock::time_point t, bool spin) {
+    using namespace std::chrono;
+    const auto margin = spin ? microseconds(400) : microseconds(0);
+    for (;;) {
+        const auto left = t - steady_clock::now();
+        if (left <= nanoseconds(0)) return;
+        if (left > margin) {
+            std::this_thread::sleep_until(t - margin);
+            if (!spin) return;
+            continue;
+        }
+#if defined(__aarch64__)
+        asm volatile("yield");
+#else
+        std::this_thread::yield();
+#endif
+    }
+}
+
+}  // namespace rt
+#endif

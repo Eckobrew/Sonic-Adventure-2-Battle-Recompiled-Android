@@ -5,6 +5,7 @@
 #include "runtime/coop.h"
 #include "runtime/runtime.h"
 
+#if defined(_WIN32)
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -203,3 +204,9 @@ std::string status() {
 }
 
 }  // namespace rt::discord
+#else
+namespace rt::discord {
+void start() {}
+std::string status() { return "Unavailable on this platform"; }
+}  // namespace rt::discord
+#endif
