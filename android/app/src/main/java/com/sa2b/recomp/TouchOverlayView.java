@@ -192,6 +192,33 @@ public class TouchOverlayView extends View {
         return dx * dx + dy * dy <= r * r;
     }
 
+    private void mapStick(float dx, float dy, float maxR, float[] outKnob, int[] outAxis) {
+        float dist = (float) Math.hypot(dx, dy);
+        float knobX = dx, knobY = dy;
+        if (dist > maxR && dist > 0f) {
+            knobX = dx * maxR / dist;
+            knobY = dy * maxR / dist;
+        }
+        outKnob[0] = knobX;
+        outKnob[1] = knobY;
+
+        float effR = maxR * 1.2f;
+        float normX = dx / effR;
+        float normY = -dy / effR;  // GameCube Y+ is UP
+        float normDist = (float) Math.hypot(normX, normY);
+        final float deadzone = 0.14f;
+        if (normDist <= deadzone || normDist == 0f) {
+            outAxis[0] = 0;
+            outAxis[1] = 0;
+            return;
+        }
+        float scaled = Math.min(1f, (normDist - deadzone) / (1f - deadzone));
+        float curved = (float) Math.pow(scaled, 1.8f);
+        float scale = (curved / normDist) * 100f;
+        outAxis[0] = Math.round(normX * scale);
+        outAxis[1] = Math.round(normY * scale);
+    }
+
     private void pushState(int buttons, int sx, int sy, int cx, int cy, int tl, int tr) {
         if (buttons != lastButtons || sx != lastStickX || sy != lastStickY
                 || cx != lastCStickX || cy != lastCStickY || tl != lastTrigL || tr != lastTrigR) {
@@ -257,31 +284,23 @@ public class TouchOverlayView extends View {
             float x = ev.getX(i), y = ev.getY(i);
 
             if (id == stickPointerId) {
-                float dx = x - stickCx, dy = y - stickCy;
-                float dist = (float) Math.hypot(dx, dy);
-                float maxR = stickR;
-                if (dist > maxR && dist > 0f) {
-                    dx = dx * maxR / dist;
-                    dy = dy * maxR / dist;
-                }
-                stickKnobX = stickCx + dx;
-                stickKnobY = stickCy + dy;
-                sx = Math.round((dx / maxR) * 100f);
-                sy = Math.round((-dy / maxR) * 100f);  // GameCube Y+ is UP
+                float[] knob = new float[2];
+                int[] axis = new int[2];
+                mapStick(x - stickCx, y - stickCy, stickR, knob, axis);
+                stickKnobX = stickCx + knob[0];
+                stickKnobY = stickCy + knob[1];
+                sx = axis[0];
+                sy = axis[1];
                 continue;
             }
             if (id == cStickPointerId) {
-                float dx = x - cStickCx, dy = y - cStickCy;
-                float dist = (float) Math.hypot(dx, dy);
-                float maxR = cStickR;
-                if (dist > maxR && dist > 0f) {
-                    dx = dx * maxR / dist;
-                    dy = dy * maxR / dist;
-                }
-                cStickKnobX = cStickCx + dx;
-                cStickKnobY = cStickCy + dy;
-                cx = Math.round((dx / maxR) * 100f);
-                cy = Math.round((-dy / maxR) * 100f);  // GameCube Y+ is UP
+                float[] knob = new float[2];
+                int[] axis = new int[2];
+                mapStick(x - cStickCx, y - cStickCy, cStickR, knob, axis);
+                cStickKnobX = cStickCx + knob[0];
+                cStickKnobY = cStickCy + knob[1];
+                cx = axis[0];
+                cy = axis[1];
                 continue;
             }
 
