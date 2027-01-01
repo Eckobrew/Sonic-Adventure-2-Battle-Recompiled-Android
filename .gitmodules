@@ -1,3 +1,4 @@
 [submodule "extern/aurora"]
 	path = extern/aurora
-	url = https://github.com/encounter/aurora.git
+	url = https://github.com/Eckobrew/aurora-android-patches.git
+	branch = sa2b-android
