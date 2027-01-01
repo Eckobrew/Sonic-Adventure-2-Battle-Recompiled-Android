@@ -36,10 +36,22 @@ jobs:
     env:
       ANDROID_NDK_VERSION: 27.2.12479018
     steps:
-      - name: Checkout repository with submodules
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve pinned Aurora revision
+        id: aurora
+        run: echo "revision=$(git rev-parse HEAD:extern/aurora)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned Aurora submodule
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          repository: Eckobrew/aurora-android-patches
+          ref: ${{ steps.aurora.outputs.revision }}
+          path: extern/aurora
+          # Read-only deploy key permits this dependency to stay private.
+          ssh-key: ${{ secrets.AURORA_SUBMODULE_SSH_KEY }}
+          persist-credentials: false
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
