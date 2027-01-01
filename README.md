@@ -118,7 +118,7 @@ interrupts, threads, DVD, audio DSP, memory card, video) and hands the game's GX
 ## Credits and licences
 
 - This project's code: [PolyForm Noncommercial 1.0.0](LICENSE.md).
-- [Aurora](https://github.com/encounter/aurora) (MIT), with local changes in `patches/aurora`.
+- [Aurora](https://github.com/encounter/aurora) (MIT), using the pinned [SA2B fork](https://github.com/Eckobrew/aurora-android-patches). Its changes are already committed in that fork; `patches/aurora` retains their patch records.
 - SDL3, Dawn, libpng, zlib, xxHash: see `THIRD_PARTY_NOTICES.txt` in a release.
 - [LLVM](https://llvm.org) 19.1.5's clang and lld (Apache 2.0 with LLVM Exceptions), bundled
   unchanged for the setup.

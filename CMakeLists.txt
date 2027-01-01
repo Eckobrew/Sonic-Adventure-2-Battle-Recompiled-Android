@@ -31,23 +31,9 @@ endif ()
 # ---- Aurora: GX renderer (WebGPU/Dawn), window, controllers (extern/aurora, MIT) ---------------
 # The disc is read by our own DVD layer and saves will go through our CARD layer, so Aurora's DVD
 # (nod) and CARD components are off.
-# Local changes to Aurora are kept as patches (patches/aurora) so the submodule stays pristine.
-# The series is applied idempotently (skipping any patch already applied).
-file(GLOB AURORA_PATCHES ${CMAKE_SOURCE_DIR}/patches/aurora/*.patch)
-list(SORT AURORA_PATCHES)
-set(_aurora ${CMAKE_SOURCE_DIR}/extern/aurora)
-execute_process(COMMAND git diff --quiet HEAD WORKING_DIRECTORY ${_aurora} RESULT_VARIABLE _aurora_dirty)
-if (_aurora_dirty EQUAL 0)
-    foreach (_patch ${AURORA_PATCHES})
-        execute_process(COMMAND git apply ${_patch} WORKING_DIRECTORY ${_aurora} RESULT_VARIABLE _result)
-        if (NOT _result EQUAL 0)
-            message(FATAL_ERROR "Failed to apply Aurora patch ${_patch}")
-        endif ()
-        message(STATUS "Applied Aurora patch ${_patch}")
-    endforeach ()
-else ()
-    message(STATUS "Aurora already patched (local changes present); leaving as is")
-endif ()
+# The pinned Aurora fork already contains the changes recorded in patches/aurora.
+# Keep that submodule pristine: reapplying those patches during configure fails
+# on a fresh checkout and makes local builds depend on unrelated working changes.
 set(AURORA_ENABLE_DVD OFF CACHE BOOL "" FORCE)
 set(AURORA_ENABLE_CARD OFF CACHE BOOL "" FORCE)
 if (ANDROID)
